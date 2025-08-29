@@ -69,8 +69,6 @@ namespace ExtendedHavenInfo
         [HarmonyPatch(typeof(UIModuleSelectionInfoBox), "SetHaven")]
         public static class ConsolidatedHavenInfoPatch
         {
-            internal static string recruitAvailableText = "";
-
             public static void Postfix(UIModuleSelectionInfoBox __instance, GeoSite ____site, bool showRecruits)
             {
                 try
@@ -81,28 +79,83 @@ namespace ExtendedHavenInfo
                     var haven = ____site?.GetComponent<GeoHaven>();
                     if (haven == null) return;
 
+                    var infoBuilder = new System.Text.StringBuilder();
+                    var separator = config.UseCompactFormat ? " • " : "\n";
+
                     // Handle recruit information
                     if (config.ShowRecruitInfo && showRecruits)
                     {
-                        HandleRecruitInfo(__instance, haven);
+                        var recruitInfo = GetRecruitInfo(haven, config);
+                        if (!string.IsNullOrEmpty(recruitInfo))
+                        {
+                            infoBuilder.Append(recruitInfo);
+                        }
                     }
 
                     // Handle trade information
                     if (config.ShowTradeInfo)
                     {
-                        HandleTradeInfo(__instance, haven);
+                        var tradeInfo = GetTradeInfo(haven, config);
+                        if (!string.IsNullOrEmpty(tradeInfo))
+                        {
+                            if (infoBuilder.Length > 0) infoBuilder.Append(separator);
+                            infoBuilder.Append(tradeInfo);
+                        }
                     }
 
                     // Handle defense information
                     if (config.ShowDefenseInfo)
                     {
-                        HandleDefenseInfo(__instance, haven);
+                        var defenseInfo = GetDefenseInfo(haven, config);
+                        if (!string.IsNullOrEmpty(defenseInfo))
+                        {
+                            if (infoBuilder.Length > 0) infoBuilder.Append(separator);
+                            infoBuilder.Append(defenseInfo);
+                        }
                     }
 
                     // Handle alertness information
-                    if (config.ShowAlertness)
+                    if (config.ShowAlertnessInfo)
                     {
-                        HandleAlertnessInfo(__instance, haven);
+                        var alertnessInfo = GetAlertnessInfo(haven, config);
+                        if (!string.IsNullOrEmpty(alertnessInfo))
+                        {
+                            if (infoBuilder.Length > 0) infoBuilder.Append(separator);
+                            infoBuilder.Append(alertnessInfo);
+                        }
+                    }
+
+                    // Handle population information
+                    if (config.ShowPopulationInfo)
+                    {
+                        var populationInfo = GetPopulationInfo(haven, config);
+                        if (!string.IsNullOrEmpty(populationInfo))
+                        {
+                            if (infoBuilder.Length > 0) infoBuilder.Append(separator);
+                            infoBuilder.Append(populationInfo);
+                        }
+                    }
+
+                    // Handle faction relations
+                    if (config.ShowFactionRelations)
+                    {
+                        var factionInfo = GetFactionInfo(haven, config);
+                        if (!string.IsNullOrEmpty(factionInfo))
+                        {
+                            if (infoBuilder.Length > 0) infoBuilder.Append(separator);
+                            infoBuilder.Append(factionInfo);
+                        }
+                    }
+
+                    // Apply all information at once
+                    if (infoBuilder.Length > 0)
+                    {
+                        var text = __instance.GetComponentInChildren<Text>();
+                        if (text != null)
+                        {
+                            var finalSeparator = config.UseCompactFormat ? "\n" : "\n\n";
+                            text.text += finalSeparator + infoBuilder.ToString();
+                        }
                     }
                 }
                 catch (Exception e)
@@ -111,168 +164,236 @@ namespace ExtendedHavenInfo
                 }
             }
 
-            private static void HandleRecruitInfo(UIModuleSelectionInfoBox instance, GeoHaven haven)
+            private static string GetRecruitInfo(GeoHaven haven, ExtendedHavenInfoConfig config)
             {
                 try
                 {
                     var recruit = haven.AvailableRecruit;
-                    if (recruit == null) return;
+                    if (recruit == null || !recruit.UnitType.IsHuman) 
+                        return string.Empty;
 
-                    if (recruit.UnitType.IsHuman)
+                    string className = recruit.Progression.MainSpecDef.ViewElementDef.DisplayName1.Localize();
+                    string level = recruit.Level.ToString();
+                    
+                    var abilityViews = recruit.GetPersonalAbilityTrack().AbilitiesByLevel?
+                        .Select(a => a?.Ability?.ViewElementDef)
+                        .Where(e => e != null);
+                    string abilities = abilityViews?.Select(v => v.DisplayName1.Localize()).Join(null, " | ");
+
+                    var recruitText = $"<b>{ToTitleCase(className)}</b> - Level {level}";
+                    if (!string.IsNullOrEmpty(abilities) && !config.UseCompactFormat)
                     {
-                        string className = recruit.Progression.MainSpecDef.ViewElementDef.DisplayName1.Localize();
-                        string level = recruit.Level.ToString();
-                        var abilityViews = recruit.GetPersonalAbilityTrack().AbilitiesByLevel?
-                            .Select(a => a?.Ability?.ViewElementDef)
-                            .Where(e => e != null);
-                        string abilities = abilityViews?.Select(v => v.DisplayName1.Localize()).Join(null, "\n");
-
-                        if (!string.IsNullOrEmpty(abilities))
-                        {
-                            recruitAvailableText = $"<color={Instance.Config.RecruitTextColor}>" +
-                                $"{ToTitleCase(className)} - Level {level}\n" +
-                                $"{abilities}" +
-                                "</color>";
-                        }
-                        else
-                        {
-                            recruitAvailableText = $"<color={Instance.Config.RecruitTextColor}>" +
-                                $"{ToTitleCase(className)} - Level {level}" +
-                                "</color>";
-                        }
-
-                        var text = instance.GetComponentInChildren<Text>();
-                        if (text != null)
-                        {
-                            text.text += "\n\n" + recruitAvailableText;
-                        }
+                        recruitText += $"\nAbilities: {abilities}";
                     }
+
+                    return $"<color={config.RecruitTextColor}>{recruitText}</color>";
                 }
                 catch (Exception e)
                 {
-                    Instance?.Logger?.LogError($"[EHI] Error handling recruit info: {e}");
+                    Instance?.Logger?.LogError($"[EHI] Error getting recruit info: {e}");
+                    return string.Empty;
                 }
             }
 
-            private static void HandleTradeInfo(UIModuleSelectionInfoBox instance, GeoHaven haven)
+            private static string GetTradeInfo(GeoHaven haven, ExtendedHavenInfoConfig config)
             {
                 try
                 {
-                    // Simplified trade detection - check if haven has trade facilities
-                    // Note: GeoMarketplace API may have changed, using simplified approach
+                    // Enhanced trade detection with multiple methods
+                    bool hasTrading = false;
+                    string tradeType = "Trade";
+
+                    // Method 1: Check site name
                     if (haven?.Site?.name?.ToLower()?.Contains("trade") == true ||
                         haven?.Site?.name?.ToLower()?.Contains("market") == true)
                     {
-                        string tradeInfo = $"<color={Instance.Config.TradeTextColor}>Trade Available</color>";
-                        
-                        var text = instance.GetComponentInChildren<Text>();
-                        if (text != null)
+                        hasTrading = true;
+                    }
+
+                    // Method 2: Try to check if haven has marketplace component
+                    try
+                    {
+                        var marketplaceComponent = haven.GetComponent(typeof(object).Assembly.GetTypes()
+                            .FirstOrDefault(t => t.Name.Contains("Marketplace")));
+                        if (marketplaceComponent != null)
                         {
-                            text.text += "\n" + tradeInfo;
+                            hasTrading = true;
+                            tradeType = "Marketplace";
                         }
                     }
+                    catch { }
+
+                    if (hasTrading)
+                    {
+                        return $"<color={config.TradeTextColor}><b>{tradeType} Available</b></color>";
+                    }
+
+                    return string.Empty;
                 }
                 catch (Exception e)
                 {
-                    Instance?.Logger?.LogError($"[EHI] Error handling trade info: {e}");
+                    Instance?.Logger?.LogError($"[EHI] Error getting trade info: {e}");
+                    return string.Empty;
                 }
             }
 
-            private static void HandleDefenseInfo(UIModuleSelectionInfoBox instance, GeoHaven haven)
+            private static string GetDefenseInfo(GeoHaven haven, ExtendedHavenInfoConfig config)
             {
                 try
                 {
-                    // Try to get defense value using reflection if API changed
-                    string defenseText = "<color=#FFAA00>Defense: Unknown</color>";
+                    object defenseValue = null;
                     
-                    try
+                    // Try different possible property names for defense
+                    var properties = new[] { "HavenDefense", "Defense", "DefenseValue", "DefenseStrength" };
+                    foreach (var propName in properties)
                     {
-                        // Try different possible property names
-                        var defenseProperty = haven.GetType().GetProperty("HavenDefense") ?? 
-                                            haven.GetType().GetProperty("Defense") ?? 
-                                            haven.GetType().GetProperty("DefenseValue");
-                        
-                        if (defenseProperty != null)
+                        var property = haven.GetType().GetProperty(propName);
+                        if (property != null)
                         {
-                            var defenseValue = defenseProperty.GetValue(haven);
-                            if (defenseValue != null)
-                            {
-                                defenseText = $"<color=#00FF00>Defense: {defenseValue}</color>";
-                            }
+                            defenseValue = property.GetValue(haven);
+                            break;
                         }
                     }
-                    catch
+
+                    if (defenseValue != null)
                     {
-                        // Fallback: show that defense info is tracked but value unavailable
-                        defenseText = $"<color=#FFAA00>Defense: Protected</color>";
+                        // Format defense value with appropriate color coding
+                        if (float.TryParse(defenseValue.ToString(), out float def))
+                        {
+                            string defenseColor = def >= 80 ? "#00FF00" : def >= 50 ? "#FFFF00" : "#FF4444";
+                            return $"<color={defenseColor}><b>Defense:</b> {def:F0}</color>";
+                        }
+                        else
+                        {
+                            return $"<color={config.DefenseTextColor}><b>Defense:</b> {defenseValue}</color>";
+                        }
                     }
 
-                    var text = instance.GetComponentInChildren<Text>();
-                    if (text != null)
-                    {
-                        text.text += "\n" + defenseText;
-                    }
+                    return $"<color={config.DefenseTextColor}><b>Defense:</b> Protected</color>";
                 }
                 catch (Exception e)
                 {
-                    Instance?.Logger?.LogError($"[EHI] Error handling defense info: {e}");
+                    Instance?.Logger?.LogError($"[EHI] Error getting defense info: {e}");
+                    return string.Empty;
                 }
             }
 
-            private static void HandleAlertnessInfo(UIModuleSelectionInfoBox instance, GeoHaven haven)
+            private static string GetAlertnessInfo(GeoHaven haven, ExtendedHavenInfoConfig config)
             {
                 try
                 {
-                    // Try to get alertness value using reflection if API changed
-                    string alertnessText = "<color=#FF6600>Alertness: Unknown</color>";
+                    object alertnessValue = null;
                     
-                    try
+                    // Try different property names for alertness
+                    var properties = new[] { "AlertnessStatus", "Alertness", "AlertStatus", "AlertLevel" };
+                    foreach (var propName in properties)
                     {
-                        // Try different possible property names and nested properties
-                        var alertnessProperty = haven.GetType().GetProperty("AlertnessStatus") ?? 
-                                              haven.GetType().GetProperty("Alertness") ??
-                                              haven.GetType().GetProperty("AlertStatus");
-                        
-                        if (alertnessProperty != null)
+                        var property = haven.GetType().GetProperty(propName);
+                        if (property != null)
                         {
-                            var alertnessObj = alertnessProperty.GetValue(haven);
+                            var alertnessObj = property.GetValue(haven);
                             if (alertnessObj != null)
                             {
-                                // Try to get Current property from the alertness object
-                                var currentProperty = alertnessObj.GetType().GetProperty("Current") ??
-                                                    alertnessObj.GetType().GetProperty("Value");
-                                
-                                if (currentProperty != null)
+                                // Try to get numeric value from alertness object
+                                var valueProps = new[] { "Current", "Value", "Level" };
+                                foreach (var valueProp in valueProps)
                                 {
-                                    var alertnessValue = currentProperty.GetValue(alertnessObj);
-                                    if (alertnessValue != null)
+                                    var valuePropInfo = alertnessObj.GetType().GetProperty(valueProp);
+                                    if (valuePropInfo != null)
                                     {
-                                        alertnessText = $"<color=#FF6600>Alertness: {alertnessValue:F1}</color>";
+                                        alertnessValue = valuePropInfo.GetValue(alertnessObj);
+                                        break;
                                     }
                                 }
-                                else
+                                
+                                if (alertnessValue == null)
                                 {
-                                    // Maybe it's a direct numeric value
-                                    alertnessText = $"<color=#FF6600>Alertness: {alertnessObj}</color>";
+                                    alertnessValue = alertnessObj;
                                 }
+                                break;
                             }
                         }
                     }
-                    catch
+
+                    if (alertnessValue != null)
                     {
-                        // Fallback: show that alertness is tracked but value unavailable
-                        alertnessText = $"<color=#FF6600>Alertness: Monitored</color>";
+                        // Format alertness with color coding
+                        if (float.TryParse(alertnessValue.ToString(), out float alert))
+                        {
+                            string alertColor = alert <= 25f ? "#00FF00" : alert <= 75f ? "#FFFF00" : "#FF4444";
+                            return $"<color={alertColor}><b>Alertness:</b> {alert:F1}%</color>";
+                        }
+                        else
+                        {
+                            return $"<color={config.AlertnessTextColor}><b>Alertness:</b> {alertnessValue}</color>";
+                        }
                     }
 
-                    var text = instance.GetComponentInChildren<Text>();
-                    if (text != null)
-                    {
-                        text.text += "\n" + alertnessText;
-                    }
+                    return $"<color={config.AlertnessTextColor}><b>Alertness:</b> Monitored</color>";
                 }
                 catch (Exception e)
                 {
-                    Instance?.Logger?.LogError($"[EHI] Error handling alertness info: {e}");
+                    Instance?.Logger?.LogError($"[EHI] Error getting alertness info: {e}");
+                    return string.Empty;
+                }
+            }
+
+            private static string GetPopulationInfo(GeoHaven haven, ExtendedHavenInfoConfig config)
+            {
+                try
+                {
+                    // Try to get population information
+                    var properties = new[] { "Population", "PopulationCount", "Inhabitants", "People" };
+                    foreach (var propName in properties)
+                    {
+                        var property = haven.GetType().GetProperty(propName);
+                        if (property != null)
+                        {
+                            var populationValue = property.GetValue(haven);
+                            if (populationValue != null)
+                            {
+                                return $"<color={config.PopulationTextColor}><b>Population:</b> {populationValue}</color>";
+                            }
+                        }
+                    }
+
+                    // Fallback: Show generic population info
+                    return $"<color={config.PopulationTextColor}><b>Population:</b> Active</color>";
+                }
+                catch (Exception e)
+                {
+                    Instance?.Logger?.LogError($"[EHI] Error getting population info: {e}");
+                    return string.Empty;
+                }
+            }
+
+            private static string GetFactionInfo(GeoHaven haven, ExtendedHavenInfoConfig config)
+            {
+                try
+                {
+                    var faction = haven.Site?.Owner;
+                    if (faction != null)
+                    {
+                        string factionName = faction.Name?.Localize() ?? "Unknown Faction";
+                        string relationStatus = "Neutral"; // Default
+                        
+                        // Try to get faction relationship status
+                        try
+                        {
+                            // This would need more specific API knowledge to implement properly
+                            // For now, show basic faction ownership
+                        }
+                        catch { }
+
+                        return $"<color={config.FactionTextColor}><b>Faction:</b> {factionName}</color>";
+                    }
+
+                    return string.Empty;
+                }
+                catch (Exception e)
+                {
+                    Instance?.Logger?.LogError($"[EHI] Error getting faction info: {e}");
+                    return string.Empty;
                 }
             }
 
@@ -283,25 +404,6 @@ namespace ExtendedHavenInfo
                     return input;
 
                 return CultureInfo.CurrentCulture.TextInfo.ToTitleCase(input.ToLower());
-            }
-
-            private static Color GetDefenseColor(int defenseValue)
-            {
-                if (defenseValue >= 80) return Color.green;
-                if (defenseValue >= 50) return Color.yellow;
-                return Color.red;
-            }
-
-            private static Color GetAlertnessColor(float alertness)
-            {
-                if (alertness <= 25f) return Color.green;
-                if (alertness <= 75f) return Color.yellow;
-                return Color.red;
-            }
-
-            private static string GetColorHex(Color color)
-            {
-                return ColorUtility.ToHtmlStringRGB(color);
             }
         }
     }
